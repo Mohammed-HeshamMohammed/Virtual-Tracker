@@ -1,16 +1,18 @@
 import { query } from "../../lib/postgres/client.js";
 import { currentTenantId } from "../../lib/postgres/audit-actor.js";
 import { MAIN_TENANT_ID } from "../../lib/postgres/ensure-tenancy-schema.js";
-import { pushToTracker } from "../presence/presence-gateway.js";
+import { pushToDashboards, pushToTracker } from "../presence/presence-gateway.js";
 import { MessageError } from "./service.js";
 
 /**
- * Buzz: the Owner pokes someone's desktop tracker. Either a small nudge card or a joke
- * "blue screen" with a message ("dude, focus on work").
+ * Buzz: the Owner pokes someone. Either a small nudge card or a joke "blue screen" with a
+ * message ("dude, focus on work"). It goes to their desktop tracker, or - when the tracker is
+ * not open - to any dashboard tab they have open, so someone who only works in the browser can
+ * be buzzed too.
  *
  * It is live-only on purpose. Nothing is stored and nothing is queued: a buzz that arrives
- * an hour late is not funny, it is noise. If the person's tracker is not connected right
- * now the sender is told so and nothing is sent.
+ * an hour late is not funny, it is noise. If neither their tracker nor a dashboard is open
+ * right now the sender is told so and nothing is sent.
  *
  * It is rate limited so a joke cannot turn into harassment: one buzz per person per
  * BUZZ_COOLDOWN_MS. The tracker has its own, shorter, limit and always lets the person
@@ -21,6 +23,24 @@ export const BUZZ_STYLES = Object.freeze(["nudge", "bluescreen"]);
 /** Which corner of their screen a nudge appears in, like an antivirus pop-up. */
 export const BUZZ_CORNERS = Object.freeze(["top-right", "top-left", "bottom-right", "bottom-left"]);
 export const DEFAULT_BUZZ_CORNER = "top-right";
+/**
+ * The sound a buzz makes in the browser (the dashboard plays it; see buzz-sound.ts there, and
+ * the recordings in Dashboard-Web/public/sounds/buzz). Each plays a few seconds at most, and the per-person cooldown below still applies, so a siren
+ * cannot be turned into a way to blast someone.
+ */
+export const BUZZ_SOUNDS = Object.freeze([
+  "buzz",
+  "siren",
+  "missile",
+  "dive",
+  "ship",
+  "alarm-clock",
+  "police",
+  "klaxon",
+  "foghorn",
+  "none",
+]);
+export const DEFAULT_BUZZ_SOUND = "buzz";
 export const DEFAULT_BUZZ_MESSAGE = "Dude. Focus on work.";
 export const MAX_BUZZ_MESSAGE = 140;
 export const BUZZ_COOLDOWN_MS = 30_000;
@@ -34,7 +54,7 @@ export function resetBuzzCooldownsForTests() {
   lastBuzzAt.clear();
 }
 
-export async function sendBuzz(ownerId, { memberId, style, message, corner } = {}, now = Date.now()) {
+export async function sendBuzz(ownerId, { memberId, style, message, corner, sound } = {}, now = Date.now()) {
   const target = String(memberId ?? "").trim();
   if (!target) throw new MessageError(400, "Pick who to buzz.");
   // Buzzing yourself is allowed on purpose: it is how the Owner sees what a buzz looks like.
@@ -45,6 +65,8 @@ export async function sendBuzz(ownerId, { memberId, style, message, corner } = {
   const cleanCorner = String(corner ?? DEFAULT_BUZZ_CORNER).trim().toLowerCase();
   if (!BUZZ_CORNERS.includes(cleanCorner)) throw new MessageError(400, "Pick a corner of the screen.");
 
+  const cleanSound = String(sound ?? DEFAULT_BUZZ_SOUND).trim().toLowerCase();
+  if (!BUZZ_SOUNDS.includes(cleanSound)) throw new MessageError(400, "Pick one of the buzz sounds.");
   const cleanMessage = String(message ?? "").trim() || DEFAULT_BUZZ_MESSAGE;
   if (cleanMessage.length > MAX_BUZZ_MESSAGE) {
     throw new MessageError(400, `The message must be ${MAX_BUZZ_MESSAGE} characters or fewer.`);
@@ -71,20 +93,27 @@ export async function sendBuzz(ownerId, { memberId, style, message, corner } = {
   const from =
     `${owner[0]?.first_name ?? ""} ${owner[0]?.last_name ?? ""}`.trim() || owner[0]?.work_email || "The owner";
 
-  const reached = pushToTracker(target, {
+  const frame = {
     type: "buzz",
     style: cleanStyle,
     corner: cleanCorner,
     message: cleanMessage,
+    sound: cleanSound,
     from,
     at: now,
-  });
-  if (reached === 0) {
+  };
+  // The tracker's buzz appears over every window, so a dashboard tab only gets one when there
+  // is no tracker to show it - otherwise the same buzz would pop up twice.
+  const trackers = pushToTracker(target, frame);
+  const dashboards = trackers > 0 ? 0 : pushToDashboards(target, frame, now);
+  if (trackers === 0 && dashboards === 0) {
     // Not counted against the cooldown: nothing was sent.
-    throw new MessageError(409, "Their tracker is not open right now, so there is nothing to buzz.");
+    throw new MessageError(
+      409,
+      "Neither their tracker nor the dashboard is open right now, so there is nothing to buzz.",
+    );
   }
-
   lastBuzzAt.set(target, now);
   console.info("[buzz] owner=%s -> member=%s style=%s", ownerId, target, cleanStyle);
-  return { delivered: true, style: cleanStyle };
+  return { delivered: true, style: cleanStyle, reached: { tracker: trackers > 0, dashboard: dashboards > 0 } };
 }

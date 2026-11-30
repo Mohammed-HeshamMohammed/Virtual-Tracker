@@ -1,10 +1,11 @@
 {
   "name": "virtual-tracker-dashboard-backend",
   "version": "0.1.0",
+  "license": "UNLICENSED",
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=20.6"
+    "node": ">=22"
   },
   "scripts": {
     "start": "node --use-system-ca index.js",
@@ -24,15 +25,14 @@
     "sync:firebase-web": "node scripts/sync-firebase-local.mjs"
   },
   "dependencies": {
-    "archiver": "^7.0.1",
     "firebase-admin": "^13.8.0",
     "ioredis": "^5.11.1",
     "jspdf": "^4.2.1",
-    "jspdf-autotable": "^5.0.8",
+    "jspdf-autotable": "^5.0.9",
     "pg": "^8.16.3",
     "sharp": "^0.35.4",
-    "ws": "^8.21.0",
-    "zod": "^3.25.76"
+    "ws": "^8.23.0",
+    "zod": "^4.6.7"
   },
   "overrides": {
     "protobufjs": ">=8.7.1",
@@ -45,6 +45,6 @@
     "sharp": "^0.35.4"
   },
   "devDependencies": {
-    "@electric-sql/pglite": "^0.5.8"
+    "@electric-sql/pglite": "^0.5.17"
   }
 }
