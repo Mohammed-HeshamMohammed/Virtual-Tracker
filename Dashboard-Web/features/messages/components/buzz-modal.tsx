@@ -1,9 +1,14 @@
 "use client"
 
 import { useState } from "react"
-import { X } from "lucide-react"
+import { Volume2, X } from "lucide-react"
 import { cn } from "@/shared/utils/utils"
 import { buzzMember, type BuzzCorner, type BuzzStyle } from "@/features/messages/api/messages-api"
+import {
+  BUZZ_SOUND_OPTIONS,
+  previewBuzzSound,
+  type BuzzSound,
+} from "@/features/messages/components/buzz-sound"
 
 export const BUZZ_DEFAULT_MESSAGE = "Dude. Focus on work."
 const MAX_MESSAGE = 140
@@ -21,8 +26,9 @@ const CORNERS: { value: BuzzCorner; label: string }[] = [
 ]
 
 /**
- * The Owner buzzing one person's desktop tracker. Live only - nothing is stored or queued -
- * so it says plainly when their tracker is not open instead of pretending it went through.
+ * The Owner or a Super Admin buzzing one person: on their desktop tracker, or in their open
+ * dashboard when the tracker is not open. Live only - nothing is stored or queued - so it says
+ * plainly when neither is open instead of pretending it went through.
  */
 export function BuzzModal({
   memberId,
@@ -35,18 +41,19 @@ export function BuzzModal({
 }) {
   const [style, setStyle] = useState<BuzzStyle>("nudge")
   const [corner, setCorner] = useState<BuzzCorner>("top-right")
+  const [sound, setSound] = useState<BuzzSound>("buzz")
   const [message, setMessage] = useState(BUZZ_DEFAULT_MESSAGE)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
-  const [sent, setSent] = useState(false)
+  const [sent, setSent] = useState<"tracker" | "dashboard" | null>(null)
 
   async function send() {
     if (busy) return
     setBusy(true)
     setError("")
     try {
-      await buzzMember(memberId, style, message.trim(), corner)
-      setSent(true)
+      const result = await buzzMember(memberId, style, message.trim(), corner, sound)
+      setSent(result.reached?.tracker === false ? "dashboard" : "tracker")
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not buzz them.")
     } finally {
@@ -67,7 +74,8 @@ export function BuzzModal({
           <div>
             <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100">Buzz {memberName}</h3>
             <p className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">
-              Pops up on their desktop tracker right now. They can close it with one click.
+              Pops up on their desktop tracker right now, or in their dashboard if the tracker is not
+              open. They can close it with one click.
             </p>
           </div>
           <button
@@ -82,7 +90,11 @@ export function BuzzModal({
 
         {sent ? (
           <div className="mt-4 space-y-2 text-sm text-slate-700 dark:text-slate-200">
-            <p>Buzzed. Hopefully they are back to work.</p>
+            <p>
+              {sent === "dashboard"
+                ? "Buzzed in their dashboard - their tracker is not open. Hopefully they are back to work."
+                : "Buzzed. Hopefully they are back to work."}
+            </p>
             <button
               type="button"
               onClick={onClose}
@@ -140,6 +152,42 @@ export function BuzzModal({
                 </div>
               </div>
             ) : null}
+
+            <div className="mt-3">
+              <label
+                htmlFor="buzz-sound"
+                className="mb-1.5 block text-[10px] font-bold uppercase tracking-wider text-slate-400"
+              >
+                Sound
+              </label>
+              <div className="flex gap-2">
+                <select
+                  id="buzz-sound"
+                  value={sound}
+                  onChange={(e) => setSound(e.target.value as BuzzSound)}
+                  className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-sm text-slate-700 focus:border-blue-400 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                >
+                  {BUZZ_SOUND_OPTIONS.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => void previewBuzzSound(sound, style)}
+                  disabled={sound === "none"}
+                  title="Hear this sound before sending"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  Preview
+                </button>
+              </div>
+              <p className="mt-1 text-[10px] text-slate-400">
+                Plays when the buzz shows in their browser. The desktop tracker does not play sounds yet.
+              </p>
+            </div>
 
             <div className="mt-3">
               <label
