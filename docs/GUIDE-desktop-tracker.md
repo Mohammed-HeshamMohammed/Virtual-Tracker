@@ -253,6 +253,9 @@ The app always tells you why:
   than 1 minute, and never more than half of the project's budget (so walking away can never
   use up the budget).
 - **A project can switch idle time off.** Then the timer never stops for idleness.
+- **Only real keyboard and mouse use counts.** Input sent by software, such as keep-awake
+  tools, software mouse jigglers or remote-control apps (AnyDesk, TeamViewer), does not keep
+  the timer running. A mouse jiggler that plugs into USB looks like a real mouse and is not caught.
 - **The automatic idle stop works on Windows only.**
 
 ### Break length

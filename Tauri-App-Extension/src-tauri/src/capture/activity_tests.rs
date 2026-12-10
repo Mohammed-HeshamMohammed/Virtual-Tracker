@@ -266,9 +266,9 @@ mod tests {
     #[test]
     fn a_genuinely_idle_machine_still_reports_idle() {
         let meter = ActivityMeter::new();
-        meter
-            .last_input_ms
-            .store(now_ms().saturating_sub(600 * 1000), Ordering::Relaxed);
+        let ten_minutes_ago = now_ms().saturating_sub(600 * 1000);
+        meter.last_input_ms.store(ten_minutes_ago, Ordering::Relaxed);
+        meter.last_real_input_ms.store(ten_minutes_ago, Ordering::Relaxed);
         override_system_idle_for_test(Some(600));
 
         assert_eq!(meter.idle_seconds(), 600, "both sources agree nobody is here");
@@ -285,6 +285,41 @@ mod tests {
         override_system_idle_for_test(Some(300));
 
         assert!(meter.idle_seconds() <= 1);
+
+        override_system_idle_for_test(None);
+    }
+
+    // A keep-awake tool or software jiggler: only injected input for ten minutes. The OS
+    // counts it as input too, so its reading is near zero - but nobody is here.
+    #[test]
+    fn injected_input_alone_does_not_hold_off_idle() {
+        let meter = ActivityMeter::new();
+        meter
+            .last_real_input_ms
+            .store(now_ms().saturating_sub(600 * 1000), Ordering::Relaxed);
+        meter.note_input(true);
+        override_system_idle_for_test(Some(0));
+
+        let idle = meter.idle_seconds();
+        assert!((599..=601).contains(&idle), "idle must run from the last real input, got {idle}s");
+        assert!(!meter.hooks_look_dead(), "hooks that see the injected input are alive");
+
+        override_system_idle_for_test(None);
+    }
+
+    #[test]
+    fn real_input_resets_idle_and_injected_input_does_not() {
+        let meter = ActivityMeter::new();
+        let long_ago = now_ms().saturating_sub(600 * 1000);
+        meter.last_input_ms.store(long_ago, Ordering::Relaxed);
+        meter.last_real_input_ms.store(long_ago, Ordering::Relaxed);
+        override_system_idle_for_test(Some(600));
+
+        meter.note_input(true);
+        assert!(meter.idle_seconds() >= 599, "injected input left idle running");
+
+        meter.note_input(false);
+        assert!(meter.idle_seconds() <= 1, "real input resets it");
 
         override_system_idle_for_test(None);
     }
