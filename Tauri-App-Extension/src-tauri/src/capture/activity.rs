@@ -18,6 +18,10 @@ use crate::types::ActivitySignal;
 #[cfg(windows)]
 const MOUSE_MOVE_MIN_INTERVAL_MS: u64 = 50;
 
+/// How far behind the OS the hooks may fall before the OS reading is taken instead - the
+/// same 30 seconds `hooks_look_dead` uses.
+const HOOKS_BLIND_AFTER_SEC: u64 = 30;
+
 /// Rolling mouse/keyboard activity score (0-100).
 pub struct ActivityMeter {
     keyboard_count: AtomicU64,
@@ -39,6 +43,10 @@ pub struct ActivityMeter {
     window_ms: AtomicU64,
     started: AtomicBool,
     last_input_ms: AtomicU64,
+    /// Like `last_input_ms`, but only input the OS did not flag as injected. Idle is
+    /// measured from this one: a keep-awake tool or a software mouse jiggler sends
+    /// injected input on a timer, and counting it kept the timer running for an empty chair.
+    last_real_input_ms: AtomicU64,
     /// MOUSE_MOVE_MIN_INTERVAL_MS's own throttle state - Windows-only for the same reason
     /// that constant is, see its doc comment.
     #[cfg(windows)]
@@ -125,6 +133,7 @@ impl ActivityMeter {
             window_ms: AtomicU64::new(ACTIVITY_WINDOW_MS),
             started: AtomicBool::new(false),
             last_input_ms: AtomicU64::new(now_ms()),
+            last_real_input_ms: AtomicU64::new(now_ms()),
             #[cfg(windows)]
             last_mouse_move_ms: AtomicU64::new(0),
             #[cfg(not(windows))]
@@ -269,7 +278,11 @@ impl ActivityMeter {
         if injected {
             self.injected_count.fetch_add(1, Ordering::Relaxed);
         }
-        self.last_input_ms.store(now_ms(), Ordering::Relaxed);
+        let now = now_ms();
+        self.last_input_ms.store(now, Ordering::Relaxed);
+        if !injected {
+            self.last_real_input_ms.store(now, Ordering::Relaxed);
+        }
     }
     #[cfg_attr(not(windows), allow(dead_code))]
     fn on_keyboard_input(&self, vk_code: u32, injected: bool) {
@@ -306,14 +319,19 @@ impl ActivityMeter {
     }
 
     /// Seconds since the last real mouse/keyboard input.
+    ///
+    /// Measured from the hooks' last *real* input, so injected input (SendInput and the
+    /// like: keep-awake tools, software mouse jigglers, remote-control apps) does not
+    /// count as somebody being here. The OS reading is only trusted when it saw input the
+    /// hooks missed altogether - Windows dropped them, or the input went to a window they
+    /// cannot see - and then it wins, as it always did.
     pub fn idle_seconds(&self) -> u64 {
-        let from_hooks = {
-            let last = self.last_input_ms.load(Ordering::Relaxed);
-            now_ms().saturating_sub(last) / 1000
-        };
+        let now = now_ms();
+        let since_any = now.saturating_sub(self.last_input_ms.load(Ordering::Relaxed)) / 1000;
+        let since_real = now.saturating_sub(self.last_real_input_ms.load(Ordering::Relaxed)) / 1000;
         match system_idle_seconds() {
-            Some(from_os) => from_os.min(from_hooks),
-            None => from_hooks,
+            Some(from_os) if since_any > from_os.saturating_add(HOOKS_BLIND_AFTER_SEC) => from_os,
+            _ => since_real,
         }
     }
 
